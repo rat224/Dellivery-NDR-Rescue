@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
@@ -42,7 +42,7 @@ type Shipment = {
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
-export default function ShipmentDetailsPage() {
+function ShipmentDetailsContent() {
   const params = useParams<{ awb: string }>();
   const awb = decodeURIComponent(params.awb);
 
@@ -138,7 +138,6 @@ export default function ShipmentDetailsPage() {
   return (
     <main className="min-h-screen bg-slate-50 p-5 md:p-8">
       <div className="mx-auto max-w-6xl">
-
         {/* HEADER */}
         <div className="mb-7 flex flex-wrap items-center justify-between gap-4">
           <div>
@@ -207,7 +206,6 @@ export default function ShipmentDetailsPage() {
 
         {/* DETAILS */}
         <div className="mb-6 grid gap-6 lg:grid-cols-2">
-
           {/* DELIVERY ADDRESS */}
           <section className="rounded-xl border bg-white p-6 shadow-sm">
             <div className="mb-5 flex items-center gap-3">
@@ -325,5 +323,22 @@ export default function ShipmentDetailsPage() {
         </p>
       </div>
     </main>
+  );
+}
+
+export default function ShipmentDetailsPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="flex min-h-screen items-center justify-center bg-slate-50">
+          <div className="flex items-center gap-3 text-slate-600">
+            <Loader2 className="animate-spin" size={22} />
+            Loading shipment page...
+          </div>
+        </main>
+      }
+    >
+      <ShipmentDetailsContent />
+    </Suspense>
   );
 }

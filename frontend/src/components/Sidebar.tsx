@@ -1,6 +1,7 @@
 
 "use client";
 
+import { Suspense } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -23,7 +24,7 @@ const navigation = [
   { name: "Settings", href: "/settings", icon: Settings },
 ];
 
-export default function Sidebar() {
+function SidebarContent() {
   const pathname = usePathname();
 
   return (
@@ -85,5 +86,15 @@ export default function Sidebar() {
         </p>
       </div>
     </aside>
+  );
+}
+
+export default function Sidebar() {
+  return (
+    <Suspense
+      fallback={<aside className="fixed inset-y-0 left-0 w-64 bg-white" />}
+    >
+      <SidebarContent />
+    </Suspense>
   );
 }
