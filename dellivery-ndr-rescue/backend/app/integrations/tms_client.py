@@ -13,6 +13,8 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from app.config import settings
+
 
 class TMSAPIError(Exception):
     """Raised when the TMS API request fails."""
@@ -29,11 +31,8 @@ class AsyncRateLimiter:
         self.lock = asyncio.Lock()
 
     async def acquire(self):
-
         while True:
-
             async with self.lock:
-
                 now = time.monotonic()
 
                 while (
@@ -47,15 +46,13 @@ class AsyncRateLimiter:
                     return
 
                 wait_time = (
-                    self.period -
-                    (now - self.timestamps[0])
+                    self.period - (now - self.timestamps[0])
                 )
 
             await asyncio.sleep(max(wait_time, 0.1))
 
 
 def validate_reattempt_date(date_string):
-
     requested = datetime.strptime(
         date_string, "%Y-%m-%d"
     ).date()
@@ -84,7 +81,6 @@ class TMSClient:
         api_key: str,
         max_retries: int = 5,
     ):
-
         self.max_retries = max_retries
 
         self.limiter = AsyncRateLimiter(
@@ -111,7 +107,6 @@ class TMSClient:
 
     @staticmethod
     def idempotency_key(awb, action, payload):
-
         canonical = json.dumps(
             payload,
             sort_keys=True,
@@ -130,7 +125,6 @@ class TMSClient:
 
     @staticmethod
     def retry_after_seconds(value):
-
         if not value:
             return None
 
@@ -138,7 +132,6 @@ class TMSClient:
             return max(float(value), 0)
 
         except ValueError:
-
             try:
                 retry_date = parsedate_to_datetime(value)
 
@@ -170,20 +163,54 @@ class TMSClient:
         payload=None,
         idempotency_key=None,
     ) -> dict[str, Any]:
-        """Send a TMS request without automatically replaying write operations.
-
-        Read-only methods may be retried. POST/other write methods are sent once,
-        because a timeout or 5xx response can occur after the TMS has processed
-        the operation. The operation journal must reconcile uncertain outcomes.
         """
+        Send a TMS request.
+
+        GET, HEAD and OPTIONS are read-only methods.
+
+        All other methods are blocked unless:
+        - TMS_DRY_RUN=false
+        - TMS_WRITE_ENABLED=true
+
+        Read-only methods may be retried.
+        Write methods are never automatically replayed.
+        """
+
         method = method.upper()
+
+        # ======================================
+        # CENTRAL TMS WRITE SAFETY GUARD
+        # ======================================
+
+        read_only_methods = {"GET", "HEAD", "OPTIONS"}
+
+        if method not in read_only_methods:
+
+            # Dry-run always blocks direct HTTP writes.
+            if settings.tms_dry_run:
+                raise TMSAPIError(
+                    "TMS dry-run mode is enabled. "
+                    "No write request was sent."
+                )
+
+            # Real writes require explicit permission.
+            if not settings.tms_write_enabled:
+                raise TMSAPIError(
+                    "TMS writes are disabled. "
+                    "No write request was sent."
+                )
+
         headers = {}
 
         if idempotency_key:
             headers["Idempotency-Key"] = idempotency_key
 
-        retryable_method = method in {"GET", "HEAD", "OPTIONS"}
-        max_attempts = self.max_retries + 1 if retryable_method else 1
+        retryable_method = method in read_only_methods
+        max_attempts = (
+            self.max_retries + 1
+            if retryable_method
+            else 1
+        )
 
         for attempt in range(max_attempts):
             await self.limiter.acquire()
@@ -197,21 +224,30 @@ class TMSClient:
                     headers=headers,
                 )
 
-                if response.status_code in (429, 500, 502, 503, 504):
-                    if not retryable_method or attempt == max_attempts - 1:
+                if response.status_code in (
+                    429, 500, 502, 503, 504
+                ):
+                    if (
+                        not retryable_method
+                        or attempt == max_attempts - 1
+                    ):
                         raise TMSAPIError(
-                            f"TMS request returned HTTP {response.status_code}; "
+                            f"TMS request returned HTTP "
+                            f"{response.status_code}; "
                             "write outcome may require reconciliation."
                         )
 
                     retry_after = self.retry_after_seconds(
                         response.headers.get("Retry-After")
                     )
+
                     delay = (
                         retry_after
                         if retry_after is not None
-                        else min(2 ** attempt, 30) + random.uniform(0, 0.5)
+                        else min(2 ** attempt, 30)
+                        + random.uniform(0, 0.5)
                     )
+
                     await asyncio.sleep(delay)
                     continue
 
@@ -222,6 +258,7 @@ class TMSClient:
 
                 try:
                     data = response.json()
+
                 except (ValueError, json.JSONDecodeError) as error:
                     raise TMSAPIError(
                         "TMS returned an invalid JSON response."
@@ -235,10 +272,12 @@ class TMSClient:
                 return data
 
             except (httpx.TimeoutException, httpx.NetworkError) as error:
+
                 if not retryable_method:
                     raise TMSAPIError(
-                        "TMS write request outcome is uncertain after a network failure; "
-                        "do not retry automatically. Reconcile the operation first."
+                        "TMS write request outcome is uncertain "
+                        "after a network failure; do not retry "
+                        "automatically. Reconcile the operation first."
                     ) from error
 
                 if attempt == max_attempts - 1:
@@ -247,7 +286,8 @@ class TMSClient:
                     ) from error
 
                 await asyncio.sleep(
-                    min(2 ** attempt, 30) + random.uniform(0, 0.5)
+                    min(2 ** attempt, 30)
+                    + random.uniform(0, 0.5)
                 )
 
             except httpx.HTTPStatusError as error:
@@ -267,7 +307,6 @@ class TMSClient:
         page=1,
         per_page=50,
     ):
-
         return await self.request(
             "GET",
             "/v1/ndr",
@@ -279,7 +318,6 @@ class TMSClient:
         )
 
     async def get_ndr_by_awb(self, awb):
-
         return await self.request(
             "GET",
             "/v1/ndr",
@@ -291,7 +329,6 @@ class TMSClient:
         status="open",
         per_page=50,
     ):
-
         page = 1
         events = []
         seen_pages = set()
@@ -338,7 +375,6 @@ class TMSClient:
     # ==========================
 
     async def get_shipment(self, awb):
-
         return await self.request(
             "GET",
             f"/v1/shipments/{awb}",
@@ -349,7 +385,6 @@ class TMSClient:
     # ==========================
 
     async def write(self, awb, action, payload):
-
         key = self.idempotency_key(
             awb,
             action,
@@ -374,7 +409,6 @@ class TMSClient:
         slot,
         note="",
     ):
-
         validate_reattempt_date(date)
 
         if slot not in (
@@ -406,7 +440,6 @@ class TMSClient:
         city,
         pincode,
     ):
-
         return await self.write(
             awb,
             "address",
@@ -423,7 +456,6 @@ class TMSClient:
     # ==========================
 
     async def switch_to_prepaid(self, awb):
-
         return await self.write(
             awb,
             "payment-mode",
@@ -435,7 +467,6 @@ class TMSClient:
     # ==========================
 
     async def confirm_rto(self, awb, reason):
-
         return await self.write(
             awb,
             "rto",
@@ -447,7 +478,6 @@ class TMSClient:
     # ==========================
 
     async def opt_out(self, awb):
-
         return await self.write(
             awb,
             "opt-out",
@@ -459,7 +489,6 @@ class TMSClient:
     # ==========================
 
     async def check_pincode(self, pincode):
-
         return await self.request(
             "GET",
             f"/v1/pincodes/{pincode}",
@@ -475,7 +504,6 @@ class TMSClient:
         language,
         customer_name,
     ):
-
         return await self.request(
             "POST",
             "/v1/sandbox/ndr",
@@ -491,7 +519,6 @@ class TMSClient:
     # ==========================
 
     async def register_webhook(self, url):
-
         return await self.request(
             "POST",
             "/v1/webhooks",

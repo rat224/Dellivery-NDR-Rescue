@@ -4,6 +4,7 @@ import json
 
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.integrations.tms_client import (
     TMSClient,
     validate_reattempt_date,
@@ -75,10 +76,10 @@ async def execute_confirmed_operation(
     conversation_id: str | None = None,
 ) -> dict:
     """
-    Execute a confirmed TMS write through the durable journal.
+    Execute a confirmed TMS operation safely.
 
-    The exact request is persisted before the external TMS call.
-    Existing operations are never automatically re-executed.
+    Dry-run mode never sends an HTTP request.
+    Real writes require explicit configuration.
     """
 
     if not confirmed:
@@ -92,6 +93,26 @@ async def execute_confirmed_operation(
 
     endpoint_action, payload = build_payload(action, data)
 
+    # SAFETY CHECK 1: Dry-run mode.
+    # Return a simulation without creating a journal entry
+    # or sending any request to the TMS.
+    if settings.tms_dry_run:
+        return {
+            "executed": False,
+            "simulated": True,
+            "status": "dry_run",
+            "reason": "TMS dry-run mode is enabled.",
+            "action": action,
+            "endpoint_action": endpoint_action,
+            "payload": payload,
+        }
+
+    # SAFETY CHECK 2: Real writes require explicit permission.
+    if not settings.tms_write_enabled:
+        raise TMSExecutionError(
+            "TMS writes are disabled. No external request was sent."
+        )
+
     idempotency_key = TMSClient.idempotency_key(
         awb,
         endpoint_action,
@@ -100,7 +121,7 @@ async def execute_confirmed_operation(
 
     request_hash = canonical_hash(payload)
 
-    # Persist the complete operation before calling TMS.
+    # Persist the operation before calling the external TMS.
     operation, created = reserve_operation(
         db,
         idempotency_key=idempotency_key,
@@ -129,8 +150,6 @@ async def execute_confirmed_operation(
         )
 
     except Exception as exc:
-        # The TMS may have processed the request before the connection failed.
-        # Preserve the operation as unknown; never blindly resend it.
         update_operation_status(
             db,
             operation_id=operation.id,
@@ -150,6 +169,7 @@ async def execute_confirmed_operation(
 
     return {
         "executed": True,
+        "simulated": False,
         "operation_id": operation.id,
         "status": "succeeded",
         "response": response,

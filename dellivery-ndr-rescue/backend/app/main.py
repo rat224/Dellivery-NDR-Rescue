@@ -1,4 +1,3 @@
-
 import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
@@ -7,21 +6,20 @@ from zoneinfo import ZoneInfo
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.db import get_db
+from app.db import Base, engine, get_db
+from app.models import Conversation, TMSOperation
 from app.integrations.tms_client import TMSAPIError, TMSClient
-from app.models.operation import TMSOperation
 from app.services.conversation_manager import ConversationManager
 from app.services.operation_journal import IdempotencyConflict
 from app.services.tms_executor import (
     TMSExecutionError,
     execute_confirmed_operation,
 )
-
 
 IST = ZoneInfo("Asia/Kolkata")
 TMS_READ_TIMEOUT = 25
@@ -48,10 +46,20 @@ class MessageRequest(BaseModel):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Create Dellivery schema and missing tables.
+    # Existing RAG tables and data remain untouched.
+    with engine.begin() as connection:
+        connection.execute(
+            text("CREATE SCHEMA IF NOT EXISTS dellivery")
+        )
+
+        Base.metadata.create_all(bind=connection)
+
     app.state.tms = TMSClient(
         settings.tms_base_url,
         settings.tms_api_key,
     )
+
     app.state.conversations = ConversationManager()
 
     yield
