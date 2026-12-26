@@ -1,0 +1,19 @@
+.env
+.env.*
+!.env.example
+.venv/
+**/.venv/
+**/__pycache__/
+**/.pytest_cache/
+**/node_modules/
+**/.next/
+**/*.tsbuildinfo
+**/.vercel/
+**/data/extracted/
+**/data/*.zip
+*.sql
+conversation-api.json
+
+# Local backups and raw pilot data
+*.bak
+dellivery-ndr-rescue/data/
