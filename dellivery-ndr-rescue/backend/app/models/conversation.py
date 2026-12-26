@@ -16,6 +16,7 @@ from app.db import Base
 
 class Conversation(Base):
     __tablename__ = "conversations"
+    __table_args__ = {"schema": "dellivery"}
 
     conversation_id: Mapped[str] = mapped_column(
         String(100),

@@ -23,6 +23,7 @@ class TMSOperation(Base):
             "status IN ('pending', 'succeeded', 'failed', 'unknown')",
             name="ck_tms_operations_status",
         ),
+        {"schema": "dellivery"},
     )
 
     id: Mapped[int] = mapped_column(

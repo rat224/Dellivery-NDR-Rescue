@@ -1,4 +1,5 @@
-from sqlalchemy import create_engine
+
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from app.config import settings
@@ -11,7 +12,10 @@ class Base(DeclarativeBase):
 connect_args = {}
 
 if settings.database_url.startswith("postgresql"):
-    connect_args = {"connect_timeout": 5}
+    connect_args = {
+        "connect_timeout": 5,
+        "options": "-csearch_path=dellivery,public",
+    }
 
 engine = create_engine(
     settings.database_url,
